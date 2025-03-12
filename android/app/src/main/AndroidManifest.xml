@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="sivio_mobile"
+        android:label="sivio"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon">
         <activity

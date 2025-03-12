@@ -1,0 +1,2 @@
+E:/sivio_mobile/sivio_mobile/android/app/.cxx/Debug/1m5i5t5b/x86/CMakeFiles/edit_cache.dir
+E:/sivio_mobile/sivio_mobile/android/app/.cxx/Debug/1m5i5t5b/x86/CMakeFiles/rebuild_cache.dir

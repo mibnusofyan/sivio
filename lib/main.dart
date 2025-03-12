@@ -14,14 +14,21 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
         title: 'SIVIO',
         theme: ThemeData(
-          primaryColor: Colors.blue,
-          scaffoldBackgroundColor: Colors.black,
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: Colors.blue,
+            primary: Colors.blue,
+            secondary: Colors.blue.shade800,
+            inversePrimary: Colors.blue.shade100,
+          ),
           useMaterial3: true,
+          appBarTheme: AppBarTheme(
+            backgroundColor: Colors.blue,
+            foregroundColor: Colors.white,
+          ),
         ),
         home: GetMaterialApp(
           debugShowCheckedModeBanner: false,
-          home: HomePage(),
+          home: Homepage(),
         ));
   }
 }

@@ -41,14 +41,14 @@ class KamusPage extends StatelessWidget {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          color: Colors.blue,
+          color: Colors.black87,
           onPressed: () {
             Navigator.pop(context);
           },
         ),
         title: const Text(
           'Kamus',
-          style: TextStyle(color: Colors.blue),
+          style: TextStyle(color: Colors.black87),
         ),
         backgroundColor: Colors.white,
         elevation: 0,

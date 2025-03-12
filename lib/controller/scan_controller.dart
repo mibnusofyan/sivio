@@ -17,6 +17,12 @@ class SignDetectionController extends GetxController {
   final Queue<List<double>> frameQueue = Queue();
   final int maxQueueSize = 4;
 
+  RxString imagePath = "".obs;
+  RxBool isCameraMode = true.obs;
+  RxBool isImageProcessing = false.obs;
+  RxBool isPhotoMode = false.obs;
+  final ImagePicker _picker = ImagePicker();
+
   @override
   void onInit() {
     super.onInit();
@@ -52,31 +58,6 @@ class SignDetectionController extends GetxController {
 
   DateTime? _lastProcessingTime;
   static const int _processingInterval = 100;
-  // Future<void> processFrame(CameraImage frame) async {
-  //   final now = DateTime.now();
-  //   if (_lastProcessingTime != null &&
-  //       now.difference(_lastProcessingTime!) <
-  //           Duration(milliseconds: _processingInterval)) {
-  //     return;
-  //   }
-
-  //   if (isProcessing.value) return;
-
-  //   isProcessing.value = true;
-  //   _lastProcessingTime = now;
-
-  //   try {
-  //     final processedImage = await preprocessFrame(frame);
-  //     if (processedImage == null) return;
-
-  //     final result = await runInference(processedImage);
-  //     updateDetectionResult(result);
-  //   } catch (e) {
-  //     print('Error processing frame: $e');
-  //   } finally {
-  //     isProcessing.value = false;
-  //   }
-  // }
 
   Future<void> processFrame(CameraImage frame) async {
     final now = DateTime.now();
@@ -176,80 +157,104 @@ class SignDetectionController extends GetxController {
   }
 
   List<double> normalizeImage(img.Image image) {
+    print('\nNormalization process:');
+    print('Input image size: ${image.width}x${image.height}');
+
+    // 1. Center crop the image to make it square
+    int size = image.width < image.height ? image.width : image.height;
+    int xOffset = (image.width - size) ~/ 2;
+    int yOffset = (image.height - size) ~/ 2;
+
+    // Using named parameters for copyCrop
+    var cropped =
+        img.copyCrop(image, x: xOffset, y: yOffset, width: size, height: size);
+    print('After cropping: ${cropped.width}x${cropped.height}');
+
+    // 2. Resize to model input size
     final resized = img.copyResize(
-      image,
+      cropped,
       width: modelInputSize,
       height: modelInputSize,
     );
+    print('After resizing: ${resized.width}x${resized.height}');
 
+    // 3. Normalize pixel values and convert to RGB channels
     List<double> normalized = [];
     for (int y = 0; y < modelInputSize; y++) {
       for (int x = 0; x < modelInputSize; x++) {
         final pixel = resized.getPixel(x, y);
-        normalized.add(pixel.r / 255.0);
-        normalized.add(pixel.g / 255.0);
-        normalized.add(pixel.b / 255.0);
+        // Normalize each channel separately
+        normalized.add(pixel.r / 255.0); // Red channel
+        normalized.add(pixel.g / 255.0); // Green channel
+        normalized.add(pixel.b / 255.0); // Blue channel
       }
     }
+
+    // Print statistics for debugging
+    print('Normalized data length: ${normalized.length}');
+    print(
+        'Sample of normalized values: ${normalized.take(9).toList()}'); // Show first 3 pixels
 
     return normalized;
   }
 
   Future<String> runInference(List<double> inputData) async {
-    // try {
-    //   var input = inputData.reshape([1, modelInputSize, modelInputSize, 3]);
-
-    //   var output = List.filled(1 * 31, 0).reshape([1, 31]);
-
-    //   // Run inference dengan timing
-    //   final stopwatch = Stopwatch()..start();
-
-    //   interpreter.run(input, output);
-
-    //   stopwatch.stop();
-    //   print('Inference time: ${stopwatch.elapsedMilliseconds}ms');
-
-    //   return interpretOutput(output);
-    // } catch (e) {
-    //   print('Error in inference: $e');
-    //   return '';
-    // }
-
     try {
+      print('Starting inference...');
       // Reshape input untuk single inference
       var input = inputData.reshape([1, modelInputSize, modelInputSize, 3]);
+      print('Input reshaped successfully');
 
       // Prepare output tensor
       var output = List<List<double>>.filled(
         1,
         List<double>.filled(31, 0.0),
       );
+      print('Output tensor prepared');
 
       // Run inference
       final stopwatch = Stopwatch()..start();
       interpreter.run(input, output);
       stopwatch.stop();
 
-      print('Inference time: ${stopwatch.elapsedMilliseconds}ms');
+      print('Inference completed in ${stopwatch.elapsedMilliseconds}ms');
+      print('Raw output: ${output[0]}');
       print('Output shape: ${output.length}x${output[0].length}');
+
+      // Debug confidence scores
+      var sortedIndices = List.generate(output[0].length, (i) => i)
+        ..sort((a, b) => output[0][b].compareTo(output[0][a]));
+
+      print('Top 3 predictions:');
+      for (var i = 0; i < 3; i++) {
+        var index = sortedIndices[i];
+        print('  ${getSignText(index)}: ${output[0][index]}');
+      }
 
       return interpretOutput(output[0]);
     } catch (e) {
       print('Error in inference: $e');
-      return '';
+      return 'Error in inference: $e';
     }
   }
 
   String interpretOutput(List<dynamic> output) {
     try {
-      // Print raw output untuk debugging
-      print('Raw output: $output');
-
       double maxValue = double.negativeInfinity;
       int maxIndex = 0;
+      final confidenceThreshold = 0.2; // Turunkan threshold untuk debugging
 
-      // Pastikan kita mengakses list dengan benar
       final results = output is List ? output : [output];
+
+      print('\nAll predictions (showing top 5):');
+      var sortedIndices = List.generate(results.length, (i) => i)
+        ..sort((a, b) => results[b].compareTo(results[a]));
+
+      for (int i = 0; i < 5 && i < sortedIndices.length; i++) {
+        int idx = sortedIndices[i];
+        print(
+            '${getSignText(idx)}: ${(results[idx] * 100).toStringAsFixed(2)}%');
+      }
 
       for (int i = 0; i < results.length; i++) {
         double value =
@@ -260,13 +265,18 @@ class SignDetectionController extends GetxController {
         }
       }
 
-      print('Selected index: $maxIndex, value: $maxValue');
-      String result = getSignText(maxIndex);
-      print('Detected text: $result');
-      return result;
+      print('\nBest prediction:');
+      print('Class: ${getSignText(maxIndex)}');
+      print('Confidence: ${(maxValue * 100).toStringAsFixed(2)}%');
+
+      if (maxValue < confidenceThreshold) {
+        return "Tidak terdeteksi (confidence: ${(maxValue * 100).toStringAsFixed(1)}%)";
+      }
+
+      return "${getSignText(maxIndex)} (${(maxValue * 100).toStringAsFixed(1)}%)";
     } catch (e) {
       print('Error in interpretOutput: $e');
-      return "Tidak terdeteksi";
+      return "Error: $e";
     }
   }
 
@@ -274,10 +284,85 @@ class SignDetectionController extends GetxController {
     detectedText.value = result;
   }
 
-  final ImagePicker _picker = ImagePicker();
-  RxString imagePath = "".obs;
-  RxBool isCameraMode = true.obs;
-  RxBool isImageProcessing = false.obs;
+  Future<void> processImage(File imageFile) async {
+    if (isImageProcessing.value) return;
+
+    isImageProcessing.value = true;
+    try {
+      print('Starting image processing...');
+      final imageBytes = await imageFile.readAsBytes();
+      print('Image bytes loaded: ${imageBytes.length}');
+
+      final image = img.decodeImage(imageBytes);
+      if (image == null) {
+        print('Failed to decode image');
+        return;
+      }
+      print('Original image size: ${image.width}x${image.height}');
+
+      // Try different rotations and pick the one with highest confidence
+      final rotations = [0, 90, 180, 270];
+      double bestConfidence = 0.0;
+      String bestResult = "Tidak terdeteksi";
+
+      for (var angle in rotations) {
+        print('\nTrying rotation angle: $angle');
+        final rotatedImage = img.copyRotate(image, angle: angle);
+        final processedData = normalizeImage(rotatedImage);
+
+        // Run inference
+        final result = await runInference(processedData);
+
+        // Extract confidence from result
+        final confidence = extractConfidence(result);
+        print('Confidence for angle $angle: $confidence');
+
+        if (confidence > bestConfidence) {
+          bestConfidence = confidence;
+          bestResult = result;
+          print('New best result found at angle $angle');
+        }
+      }
+
+      print('Final best confidence: $bestConfidence');
+      print('Final best result: $bestResult');
+      updateDetectionResult(bestResult);
+    } catch (e) {
+      print('Error processing image: $e');
+      updateDetectionResult("Error: $e");
+    } finally {
+      isImageProcessing.value = false;
+    }
+  }
+
+// Helper method to extract confidence from result string
+  double extractConfidence(String result) {
+    try {
+      if (result.contains("confidence: ")) {
+        final confidenceStr =
+            result.split("confidence: ")[1].replaceAll("%)", "");
+        return double.parse(confidenceStr) / 100;
+      }
+      return result == "Tidak terdeteksi" ? 0.0 : 1.0;
+    } catch (e) {
+      print('Error extracting confidence: $e');
+      return 0.0;
+    }
+  }
+
+  void enableCameraMode() {
+    isCameraMode.value = true;
+    isPhotoMode.value = false;
+    detectedText.value = "";
+    imagePath.value = "";
+  }
+
+  // Tambahkan method untuk reset mode
+  void resetMode() {
+    isPhotoMode.value = false;
+    imagePath.value = "";
+    detectedText.value = "";
+  }
 
   Future<void> pickImageFromGallery() async {
     try {
@@ -292,37 +377,84 @@ class SignDetectionController extends GetxController {
     }
   }
 
-  Future<void> processImage(File imageFile) async {
-    if (isImageProcessing.value) return;
-
-    isImageProcessing.value = true;
-    try {
-      final imageBytes = await imageFile.readAsBytes();
-      final image = img.decodeImage(imageBytes);
-      if (image == null) return;
-
-      final processedData = normalizeImage(image);
-
-      final result = await runInference(processedData);
-
-      updateDetectionResult(result);
-    } catch (e) {
-      print('Error processing image: $e');
-    } finally {
-      isImageProcessing.value = false;
-    }
-  }
-
-  void enableCameraMode() {
-    isCameraMode.value = true;
-    detectedText.value = "";
-    imagePath.value = "";
-  }
-
   // Fungsi untuk mengaktifkan mode gambar dari galeri
   void enableGalleryMode() {
     isCameraMode.value = false;
     detectedText.value = "";
+  }
+
+  Future<void> captureAndProcessImage() async {
+    try {
+      isImageProcessing.value = true;
+      isPhotoMode.value = true;
+
+      // Stop camera stream terlebih dahulu
+      if (isCameraMode.value) {
+        isCameraMode.value = false;
+      }
+
+      final XFile? photo = await _picker.pickImage(
+        source: ImageSource.camera,
+        preferredCameraDevice: CameraDevice.front,
+      );
+
+      if (photo != null) {
+        print('\nProcessing captured photo:');
+        print('Photo path: ${photo.path}');
+        imagePath.value = photo.path;
+
+        // Reset detected text sebelum memproses foto baru
+        detectedText.value = "";
+
+        // Ambil bytes dari foto
+        final bytes = await File(photo.path).readAsBytes();
+        print('Photo size: ${bytes.length} bytes');
+
+        // Decode image
+        final image = img.decodeImage(bytes);
+        if (image == null) {
+          print('Failed to decode image');
+          updateDetectionResult("Error: Failed to decode image");
+          return;
+        }
+
+        print('Original image size: ${image.width}x${image.height}');
+
+        // Try different rotations and pick the one with highest confidence
+        final rotations = [0, 90, 180, 270];
+        double bestConfidence = 0.0;
+        String bestResult = "Tidak terdeteksi";
+
+        for (var angle in rotations) {
+          print('\nTrying rotation angle: $angle');
+          final rotatedImage = img.copyRotate(image, angle: angle);
+          final processedData = normalizeImage(rotatedImage);
+
+          // Run inference
+          final result = await runInference(processedData);
+
+          // Extract confidence from result
+          final confidence = extractConfidence(result);
+          print('Confidence for angle $angle: $confidence');
+
+          if (confidence > bestConfidence) {
+            bestConfidence = confidence;
+            bestResult = result;
+            print('New best result found at angle $angle');
+          }
+        }
+
+        print('\nFinal results:');
+        print('Best confidence: $bestConfidence');
+        print('Best result: $bestResult');
+        updateDetectionResult(bestResult);
+      }
+    } catch (e) {
+      print('Error in captureAndProcessImage: $e');
+      updateDetectionResult("Error: $e");
+    } finally {
+      isImageProcessing.value = false;
+    }
   }
 
   String getSignText(int index) {
@@ -393,10 +525,17 @@ class SignDetectorView extends StatelessWidget {
     await cameraController.initialize();
     await cameraController.lockCaptureOrientation(DeviceOrientation.portraitUp);
     await cameraController.setFlashMode(FlashMode.off);
-    DateTime? lastProcessingTime;
+    //DateTime? lastProcessingTime;
 
-    cameraController.startImageStream((image) {
-      if (controller.isCameraMode.value) {
+    if (controller.isCameraMode.value) {
+      await startCameraStream();
+    }
+  }
+
+  Future<void> startCameraStream() async {
+    DateTime? lastProcessingTime;
+    await cameraController.startImageStream((image) {
+      if (controller.isCameraMode.value && !controller.isPhotoMode.value) {
         final now = DateTime.now();
         if (lastProcessingTime == null ||
             now.difference(lastProcessingTime!).inMilliseconds > 500) {
@@ -405,6 +544,16 @@ class SignDetectorView extends StatelessWidget {
         }
       }
     });
+  }
+
+  Future<void> stopCameraStream() async {
+    try {
+      if (cameraController.value.isStreamingImages) {
+        await cameraController.stopImageStream();
+      }
+    } catch (e) {
+      print('Error stopping camera stream: $e');
+    }
   }
 
   @override
@@ -420,24 +569,26 @@ class SignDetectorView extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     ElevatedButton(
-                      onPressed: () {
+                      onPressed: () async {
                         controller.enableCameraMode();
+                        await startCameraStream(); // Restart camera stream
                       },
-                      child: Text("Gunakan Kamera"),
+                      child: Text("Live Kamera"),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: controller.isCameraMode.value
+                        backgroundColor: controller.isCameraMode.value &&
+                                !controller.isPhotoMode.value
                             ? Colors.blue
                             : Colors.grey,
                       ),
                     ),
                     ElevatedButton(
-                      onPressed: () {
-                        controller.enableGalleryMode();
-                        controller.pickImageFromGallery();
+                      onPressed: () async {
+                        await stopCameraStream(); // Stop camera stream
+                        controller.captureAndProcessImage();
                       },
-                      child: Text("Pilih Gambar dari Galeri"),
+                      child: Text("Ambil Foto"),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: !controller.isCameraMode.value
+                        backgroundColor: controller.isPhotoMode.value
                             ? Colors.blue
                             : Colors.grey,
                       ),
@@ -446,7 +597,8 @@ class SignDetectorView extends StatelessWidget {
                 ),
                 Expanded(
                   child: Obx(() {
-                    if (controller.isCameraMode.value) {
+                    if (controller.isPhotoMode.value &&
+                        controller.imagePath.value.isNotEmpty) {
                       return Column(
                         children: [
                           Expanded(
@@ -457,23 +609,12 @@ class SignDetectorView extends StatelessWidget {
                                 color: Colors.blue.shade50,
                                 borderRadius: BorderRadius.circular(20),
                               ),
-                              // child: Transform.rotate(
-                              //   angle: -90 * 3.14159 / 180,
-                              //   child: CameraPreview(cameraController),
-                              // ),
-                              // clipBehavior: Clip.hardEdge,
-                              child: AspectRatio(
-                                aspectRatio: 16 / 9,
-                                child:Transform.rotate(
-                                  angle: -90 * 3.14159 / 180,
-                                  child: CameraPreview(cameraController),
-                                )
-                                // child: Transform.scale(
-                                //   scale: cameraController.value.aspectRatio,
-                                //   child: Center(
-                                //     child: CameraPreview(cameraController),
-                                //   ),
-                                // ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(20),
+                                child: Image.file(
+                                  File(controller.imagePath.value),
+                                  fit: BoxFit.contain,
+                                ),
                               ),
                             ),
                           ),
@@ -481,45 +622,55 @@ class SignDetectorView extends StatelessWidget {
                             flex: 1,
                             child: Container(
                               padding: EdgeInsets.all(16),
-                              // child: Text(
-                              //   controller.detectedText.value,
-                              //   style: TextStyle(
-                              //     fontSize: 24,
-                              //     fontWeight: FontWeight.bold,
-                              //   ),
-                              // ),
-                              child: Obx(() {
-                                final text = controller.detectedText.value;
-                                print('Displaying text: $text'); // Debug log
-                                return Text(
-                                  text.isEmpty ? "Mendeteksi..." : text,
-                                  style: TextStyle(
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                );
-                              }),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (controller.isImageProcessing.value)
+                                    CircularProgressIndicator()
+                                  else
+                                    Text(
+                                      controller.detectedText.value.isEmpty
+                                          ? "Tidak terdeteksi"
+                                          : controller.detectedText.value,
+                                      style: TextStyle(
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
                       );
-                    } else {
+                    } else if (controller.isCameraMode.value) {
                       return Column(
                         children: [
-                          if (controller.imagePath.value.isNotEmpty)
-                            Expanded(
-                              child: Image.file(
-                                File(controller.imagePath.value),
-                                width: 200,
-                                height: 200,
-                                fit: BoxFit.cover,
+                          Expanded(
+                            flex: 3,
+                            child: Container(
+                              margin: EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: Colors.blue.shade50,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: AspectRatio(
+                                aspectRatio: 16 / 9,
+                                child: Transform.rotate(
+                                  angle: -90 * 3.14159 / 180,
+                                  child: CameraPreview(cameraController),
+                                ),
                               ),
                             ),
+                          ),
                           Expanded(
+                            flex: 1,
                             child: Container(
                               padding: EdgeInsets.all(16),
                               child: Text(
-                                controller.detectedText.value,
+                                controller.detectedText.value.isEmpty
+                                    ? "Mendeteksi..."
+                                    : controller.detectedText.value,
                                 style: TextStyle(
                                   fontSize: 24,
                                   fontWeight: FontWeight.bold,
@@ -530,6 +681,7 @@ class SignDetectorView extends StatelessWidget {
                         ],
                       );
                     }
+                    return Container();
                   }),
                 ),
               ],
